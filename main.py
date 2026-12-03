@@ -318,6 +318,8 @@ class MainWindow(QMainWindow):
             if not self._is_live:
                 self.progress_slider.setValue(0)
                 self.time_current.setText("00:00")
+                self.music_tab.clear_lyrics_playback()
+                self.netease_tab.clear_lyrics_playback()
         elif state == QMediaPlayer.PlaybackState.PausedState:
             self.status.setText("已暂停")
 
@@ -345,6 +347,7 @@ class MainWindow(QMainWindow):
             return
         self.progress_slider.setValue(position)
         self.time_current.setText(_fmt_ms(position))
+        self._sync_lyrics_position(position)
 
     def _on_progress_pressed(self) -> None:
         if not self._is_live:
@@ -354,8 +357,18 @@ class MainWindow(QMainWindow):
         if self._is_live:
             return
         self._progress_dragging = False
-        self.player.setPosition(self.progress_slider.value())
-        self.time_current.setText(_fmt_ms(self.progress_slider.value()))
+        pos = self.progress_slider.value()
+        self.player.setPosition(pos)
+        self.time_current.setText(_fmt_ms(pos))
+        self._sync_lyrics_position(pos)
+
+    def _sync_lyrics_position(self, ms: int) -> None:
+        if self._is_live or self._playback_source not in ("kuwo", "netease"):
+            return
+        if self._playback_source == "kuwo":
+            self.music_tab.update_lyrics_position(ms)
+        else:
+            self.netease_tab.update_lyrics_position(ms)
 
     def _start_play(self, title: str, path: Path, lrc: str) -> None:
         if not path.is_file():
@@ -368,6 +381,7 @@ class MainWindow(QMainWindow):
         self._apply_lyrics(lrc)
         self.player.setSource(QUrl.fromLocalFile(str(path.resolve())))
         self.audio.setMuted(False)
+        self._sync_lyrics_position(0)
 
     def _apply_lyrics(self, lrc: str) -> None:
         text = lrc or "（暂无歌词）"

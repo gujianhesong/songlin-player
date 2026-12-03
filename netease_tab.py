@@ -10,13 +10,13 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from kuwo_client import SearchPage, Track
 from netease_client import RECOMMEND_LIST_LABEL, NeteaseClient
+from lyrics_panel import LyricsPanel
 from track_list_ui import add_track_row
 
 PAGE_SIZE = 30
@@ -54,33 +54,38 @@ class NeteaseTab(QWidget):
         search_row.addWidget(self.search_btn)
         layout.addLayout(search_row)
 
-        body = QHBoxLayout()
-        left = QVBoxLayout()
+        self.lyrics_panel = LyricsPanel()
         self.hint = QLabel("加载推荐中…")
         self.hint.setObjectName("hintLabel")
-        left.addWidget(self.hint)
+        self.hint.setMinimumHeight(self.lyrics_panel.header.sizeHint().height())
+
+        head_row = QHBoxLayout()
+        head_row.setSpacing(12)
+        head_row.addWidget(self.hint, 3)
+        head_row.addWidget(self.lyrics_panel.header, 2, Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(head_row)
 
         self.list_widget = QListWidget()
         self.list_widget.itemDoubleClicked.connect(self._on_play_item)
         self.list_widget.verticalScrollBar().valueChanged.connect(self._on_scroll)
-        left.addWidget(self.list_widget, stretch=1)
-        body.addLayout(left, 3)
 
-        right = QVBoxLayout()
-        section = QLabel("歌词")
-        section.setObjectName("sectionTitle")
-        right.addWidget(section)
-        self.lyrics_edit = QTextEdit()
-        self.lyrics_edit.setObjectName("lyricsPanel")
-        self.lyrics_edit.setReadOnly(True)
-        self.lyrics_edit.setPlaceholderText("双击歌曲后歌词显示在这里")
-        right.addWidget(self.lyrics_edit, stretch=1)
-        body.addLayout(right, 2)
-
-        layout.addLayout(body, stretch=1)
+        content_row = QHBoxLayout()
+        content_row.setSpacing(12)
+        content_row.addWidget(self.list_widget, 3)
+        content_row.addWidget(self.lyrics_panel, 2)
+        layout.addLayout(content_row, stretch=1)
 
     def set_lyrics(self, text: str) -> None:
-        self.lyrics_edit.setPlainText(text or "（暂无歌词）")
+        self.lyrics_panel.set_lrc(text)
+
+    def set_lyrics_loading(self) -> None:
+        self.lyrics_panel.set_loading()
+
+    def update_lyrics_position(self, ms: int) -> None:
+        self.lyrics_panel.set_playback_position(ms)
+
+    def clear_lyrics_playback(self) -> None:
+        self.lyrics_panel.clear_playback()
 
     def bind_worker(self, worker_cls) -> None:
         self._Worker = worker_cls
@@ -201,7 +206,7 @@ class NeteaseTab(QWidget):
 
     def _activate_track(self, track: Track) -> None:
         title = f"{track.name} — {track.artist}"
-        self.set_lyrics("歌词加载中…")
+        self.set_lyrics_loading()
         self.play_track.emit(track.mid, title)
 
     def _on_play_item(self, item: QListWidgetItem) -> None:
@@ -211,5 +216,5 @@ class NeteaseTab(QWidget):
         title = item.data(Qt.UserRole + 1)
         if not mid:
             return
-        self.set_lyrics("歌词加载中…")
+        self.set_lyrics_loading()
         self.play_track.emit(mid, title)
