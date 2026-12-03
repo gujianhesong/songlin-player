@@ -29,7 +29,8 @@ python main.py
 4. **网易云音乐** Tab：与酷我听歌相同交互；默认 **云音乐热歌榜** 推荐，搜索走官方 `cloudsearch`，播放经 weapi 取链（VIP/无版权可能无法播放）。
 5. **5sing原创** Tab：默认拉取 5sing **原创推荐** 列表（HTML）；搜索限定原创作品，播放经 `mobileapi` 取链。歌词若详情页无 LRC 则显示「暂无」。
 6. **咪咕音乐** Tab：默认以关键词「流行」拉搜索列表作推荐；搜索走 `search_all.do`，播放走 `listenSong`（仅部分曲目可试听，热门/VIP 常无法播放）；歌词来自结果中的 `lyricUrl`。
-7. **VIP / 付费曲**：需先在浏览器登录 [kuwo.cn](https://www.kuwo.cn)，在开发者工具中复制 Cookie，点击「粘贴 Cookie（会员账号）」保存到本机 `config.json`。仅在你**已开通会员**的前提下，用你自己的账号权益播放。
+7. **Audius** Tab：开放曲库（偏独立/电子）；热门 `trending` + 搜索 + MP3 流播放；歌词区显示曲目简介（非 LRC）。
+8. **VIP / 付费曲**：需先在浏览器登录 [kuwo.cn](https://www.kuwo.cn)，在开发者工具中复制 Cookie，点击「粘贴 Cookie（会员账号）」保存到本机 `config.json`。仅在你**已开通会员**的前提下，用你自己的账号权益播放。
 
 ## 技术结构
 
