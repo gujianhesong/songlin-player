@@ -1,4 +1,4 @@
-"""歌曲列表行：左侧标题、右侧时长。"""
+"""歌曲列表行：左侧标题；有 duration_sec 时右侧显示时长。"""
 
 from __future__ import annotations
 
@@ -44,13 +44,14 @@ class TrackRowWidget(QWidget):
         layout.setContentsMargins(6, 2, 8, 2)
         title = QLabel(title_text)
         title.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        duration = QLabel(format_duration(track.duration_sec))
-        duration.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        duration.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        duration.setObjectName("trackDuration")
-        duration.setMinimumWidth(52)
         layout.addWidget(title, stretch=1)
-        layout.addWidget(duration)
+        if track.duration_sec > 0:
+            duration = QLabel(format_duration(track.duration_sec))
+            duration.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            duration.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            duration.setObjectName("trackDuration")
+            duration.setMinimumWidth(52)
+            layout.addWidget(duration)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         self._list_widget.setCurrentItem(self._item)

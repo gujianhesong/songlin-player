@@ -33,6 +33,8 @@ from fm_source import FmRadioClient
 from fm_tab import FmTab
 from kuwo_client import KuwoClient
 from music_tab import MusicTab
+from fivesing_client import FivesingClient, safe_cache_name
+from fivesing_tab import FivesingTab
 from netease_client import NeteaseClient
 from netease_tab import NeteaseTab
 from track_list_ui import format_duration
@@ -81,6 +83,7 @@ class MainWindow(QMainWindow):
 
         self.client = KuwoClient()
         self.netease_client = NeteaseClient()
+        self.fivesing_client = FivesingClient()
         self.fm_client = FmRadioClient()
         self._workers: list[Worker] = []
         self._pending_title: str | None = None
@@ -117,10 +120,13 @@ class MainWindow(QMainWindow):
         self.music_tab.bind_worker(Worker)
         self.netease_tab = NeteaseTab(self.netease_client)
         self.netease_tab.bind_worker(Worker)
+        self.fivesing_tab = FivesingTab(self.fivesing_client)
+        self.fivesing_tab.bind_worker(Worker)
         self.fm_tab = FmTab(self.fm_client)
         self.fm_tab.bind_worker(Worker)
         self.tabs.addTab(self.fm_tab, "FM直播")
         self.tabs.addTab(self.netease_tab, "网易云音乐")
+        self.tabs.addTab(self.fivesing_tab, "5sing原创")
         self.tabs.addTab(self.music_tab, "酷我听歌")
         self.tabs.currentChanged.connect(self._on_tab_changed)
         layout.addWidget(self.tabs, stretch=2)
@@ -195,6 +201,8 @@ class MainWindow(QMainWindow):
         self.music_tab.play_track.connect(self.play_kuwo_mid)
         self.netease_tab.play_track.connect(self.play_netease_mid)
         self.netease_tab.status_message.connect(self._set_status)
+        self.fivesing_tab.play_track.connect(self.play_fivesing_mid)
+        self.fivesing_tab.status_message.connect(self._set_status)
         self.fm_tab.play_live.connect(self.play_live)
         self.fm_tab.status_message.connect(self._set_status)
 
@@ -224,7 +232,7 @@ class MainWindow(QMainWindow):
 
     def _on_session_ready(self, _=None) -> None:
         self.status.setText(
-            "就绪 — FM直播 / 网易云音乐 / 酷我听歌"
+            "就绪 — FM直播 / 网易云音乐 / 5sing原创 / 酷我听歌"
         )
 
     def _set_status(self, msg: str) -> None:
@@ -269,6 +277,19 @@ class MainWindow(QMainWindow):
             APP_ROOT / "cache" / "netease" / f"{mid}.mp3",
         )
 
+    def play_fivesing_mid(self, mid: str, title: str) -> None:
+        self._playback_source = "fivesing"
+        self._current_mid = mid
+        self._current_title = title
+        self.fivesing_tab.highlight_mid(mid)
+        safe = safe_cache_name(mid)
+        self._play_song_file(
+            title,
+            self._prepare_fivesing,
+            mid,
+            APP_ROOT / "cache" / "fivesing" / f"{safe}.mp3",
+        )
+
     def _play_song_file(
         self,
         title: str,
@@ -296,6 +317,8 @@ class MainWindow(QMainWindow):
             return self.music_tab
         if self._playback_source == "netease":
             return self.netease_tab
+        if self._playback_source == "fivesing":
+            return self.fivesing_tab
         return None
 
     def _play_mode_key(self) -> str:
@@ -313,6 +336,12 @@ class MainWindow(QMainWindow):
         path = self.netease_client.download_media(url, dest)
         return path, lrc
 
+    def _prepare_fivesing(self, mid: str, dest: Path) -> tuple[Path, str]:
+        url = self.fivesing_client.get_play_url(mid)
+        lrc = self.fivesing_client.get_lyric_lrc(mid)
+        path = self.fivesing_client.download_media(url, dest)
+        return path, lrc
+
     def _on_player_error(self, error: QMediaPlayer.Error, message: str) -> None:
         if error == QMediaPlayer.Error.NoError:
             return
@@ -325,14 +354,18 @@ class MainWindow(QMainWindow):
         self._fail_and_maybe_skip(msg)
 
     def _fail_and_maybe_skip(self, msg: str) -> None:
-        if self._playback_source in ("kuwo", "netease"):
+        if self._playback_source in ("kuwo", "netease", "fivesing"):
             self.status.setText(f"跳过无法播放：{msg[:48]}")
             self._advance_playlist(reason="skip")
             return
         self._on_error(msg)
 
     def _advance_playlist(self, *, reason: str = "next") -> None:
-        if self._is_live or self._playback_source not in ("kuwo", "netease"):
+        if self._is_live or self._playback_source not in (
+            "kuwo",
+            "netease",
+            "fivesing",
+        ):
             return
         tab = self._song_tab()
         if tab is None:
@@ -377,7 +410,7 @@ class MainWindow(QMainWindow):
         elif (
             status == QMediaPlayer.MediaStatus.EndOfMedia
             and not self._is_live
-            and self._playback_source in ("kuwo", "netease")
+            and self._playback_source in ("kuwo", "netease", "fivesing")
         ):
             self._advance_playlist(reason="end")
 
@@ -410,6 +443,7 @@ class MainWindow(QMainWindow):
                 self.time_current.setText("00:00")
                 self.music_tab.clear_lyrics_playback()
                 self.netease_tab.clear_lyrics_playback()
+                self.fivesing_tab.clear_lyrics_playback()
         elif state == QMediaPlayer.PlaybackState.PausedState:
             self.status.setText("已暂停")
 
@@ -453,12 +487,18 @@ class MainWindow(QMainWindow):
         self._sync_lyrics_position(pos)
 
     def _sync_lyrics_position(self, ms: int) -> None:
-        if self._is_live or self._playback_source not in ("kuwo", "netease"):
+        if self._is_live or self._playback_source not in (
+            "kuwo",
+            "netease",
+            "fivesing",
+        ):
             return
         if self._playback_source == "kuwo":
             self.music_tab.update_lyrics_position(ms)
-        else:
+        elif self._playback_source == "netease":
             self.netease_tab.update_lyrics_position(ms)
+        else:
+            self.fivesing_tab.update_lyrics_position(ms)
 
     def _start_play(self, title: str, path: Path, lrc: str) -> None:
         if not path.is_file():
@@ -479,6 +519,8 @@ class MainWindow(QMainWindow):
             self.music_tab.set_lyrics(text)
         elif self._playback_source == "netease":
             self.netease_tab.set_lyrics(text)
+        elif self._playback_source == "fivesing":
+            self.fivesing_tab.set_lyrics(text)
 
     def on_paste_cookie(self) -> None:
         text, ok = QInputDialog.getMultiLineText(
