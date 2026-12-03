@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
-from PySide6.QtCore import QThread, QUrl, Signal, Qt
+from PySide6.QtCore import QThread, QUrl, Signal, Qt, Slot
 from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 from PySide6.QtWidgets import (
@@ -41,6 +42,13 @@ from migu_client import MiguClient, safe_cache_name as migu_cache_name
 from migu_tab import MiguTab
 from netease_client import NeteaseClient
 from netease_tab import NeteaseTab
+from favorites_store import (
+    FavoriteTrack,
+    FavoritesStore,
+    ON_DEMAND_SOURCES,
+    split_display_title,
+)
+from favorites_tab import FavoritesTab
 from track_list_ui import format_duration
 
 APP_ROOT = app_data_dir()
@@ -91,10 +99,12 @@ class MainWindow(QMainWindow):
         self.migu_client = MiguClient()
         self.audius_client = AudiusClient()
         self.fm_client = FmRadioClient()
+        self.favorites = FavoritesStore()
         self._workers: list[Worker] = []
         self._pending_title: str | None = None
         self._is_live = False
         self._playback_source: str | None = None
+        self._list_tab: QWidget | None = None
         self._progress_dragging = False
         self._current_mid: str | None = None
         self._current_title: str | None = None
@@ -140,6 +150,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.fivesing_tab, "5sing原创")
         self.tabs.addTab(self.audius_tab, "Audius")
         self.tabs.addTab(self.music_tab, "酷我听歌")
+        self.favorites_tab = FavoritesTab(self.favorites)
+        self.tabs.addTab(self.favorites_tab, "我的收藏")
         self.tabs.currentChanged.connect(self._on_tab_changed)
         layout.addWidget(self.tabs, stretch=2)
 
@@ -149,9 +161,18 @@ class MainWindow(QMainWindow):
         bar_layout.setContentsMargins(14, 12, 14, 12)
         bar_layout.setSpacing(8)
 
+        title_row = QHBoxLayout()
         self.now_playing = QLabel("未播放")
         self.now_playing.setObjectName("nowPlaying")
-        bar_layout.addWidget(self.now_playing)
+        title_row.addWidget(self.now_playing, stretch=1)
+        self.favorite_btn = QPushButton("☆ 收藏")
+        self.favorite_btn.setObjectName("favoriteBtn")
+        self.favorite_btn.setCheckable(True)
+        self.favorite_btn.setEnabled(False)
+        self.favorite_btn.setToolTip("收藏 / 取消收藏当前歌曲（直播不可用）")
+        self.favorite_btn.clicked.connect(self._on_favorite_toggle)
+        title_row.addWidget(self.favorite_btn)
+        bar_layout.addLayout(title_row)
 
         self.status = QLabel("正在初始化会话…")
         self.status.setObjectName("statusLabel")
@@ -221,7 +242,10 @@ class MainWindow(QMainWindow):
         self.audius_tab.status_message.connect(self._set_status)
         self.fm_tab.play_live.connect(self.play_live)
         self.fm_tab.status_message.connect(self._set_status)
+        self.favorites_tab.play_track.connect(self.play_favorite)
+        self.favorites_tab.status_message.connect(self._set_status)
 
+        self._refresh_favorite_button()
         self._on_tab_changed(self.tabs.currentIndex())
         self._run_bg(self.client.refresh_session, self._on_session_ready)
 
@@ -236,6 +260,8 @@ class MainWindow(QMainWindow):
     def _on_tab_changed(self, index: int) -> None:
         # FM 直播不依赖酷我 Cookie，仅在「酷我听歌」页显示
         self.cookie_btn.setVisible(self.tabs.widget(index) is self.music_tab)
+        if self.tabs.widget(index) is self.favorites_tab:
+            self.favorites_tab.reload_from_store()
 
     def _run_bg(self, fn, on_ok, on_fail=None) -> None:
         worker = Worker(fn)
@@ -248,7 +274,7 @@ class MainWindow(QMainWindow):
 
     def _on_session_ready(self, _=None) -> None:
         self.status.setText(
-            "就绪 — FM / 咪咕 / 网易 / 5sing / Audius / 酷我"
+            "就绪 — FM / 咪咕 / 网易 / 5sing / Audius / 酷我 / 收藏"
         )
 
     def _set_status(self, msg: str) -> None:
@@ -260,77 +286,140 @@ class MainWindow(QMainWindow):
 
     def play_live(self, stream_url: str, title: str) -> None:
         self._is_live = True
+        self._list_tab = None
         self.player.stop()
         self._pending_title = title
         self.now_playing.setText(f"直播：{title}")
         self._playback_source = "fm"
+        self._refresh_favorite_button()
         self.status.setText("连接电台流…")
         self._reset_progress(live=True)
         self.player.setSource(QUrl(stream_url))
         self.audio.setMuted(False)
 
     def play_kuwo_mid(self, mid: str, title: str) -> None:
-        self._playback_source = "kuwo"
-        self._current_mid = mid
-        self._current_title = title
-        self.music_tab.highlight_mid(mid)
-        self._play_song_file(
-            title,
-            self._prepare_kuwo,
-            mid,
-            APP_ROOT / "cache" / "kuwo" / f"{mid}.mp3",
-        )
+        self._play_by_source("kuwo", mid, title, self.music_tab)
 
     def play_netease_mid(self, mid: str, title: str) -> None:
-        self._playback_source = "netease"
-        self._current_mid = mid
-        self._current_title = title
-        self.netease_tab.highlight_mid(mid)
-        self._play_song_file(
-            title,
-            self._prepare_netease,
-            mid,
-            APP_ROOT / "cache" / "netease" / f"{mid}.mp3",
-        )
+        self._play_by_source("netease", mid, title, self.netease_tab)
 
     def play_fivesing_mid(self, mid: str, title: str) -> None:
-        self._playback_source = "fivesing"
-        self._current_mid = mid
-        self._current_title = title
-        self.fivesing_tab.highlight_mid(mid)
-        safe = fivesing_cache_name(mid)
-        self._play_song_file(
-            title,
-            self._prepare_fivesing,
-            mid,
-            APP_ROOT / "cache" / "fivesing" / f"{safe}.mp3",
-        )
+        self._play_by_source("fivesing", mid, title, self.fivesing_tab)
 
     def play_migu_mid(self, mid: str, title: str) -> None:
-        self._playback_source = "migu"
-        self._current_mid = mid
-        self._current_title = title
-        self.migu_tab.highlight_mid(mid)
-        safe = migu_cache_name(mid)
-        self._play_song_file(
-            title,
-            self._prepare_migu,
-            mid,
-            APP_ROOT / "cache" / "migu" / f"{safe}.mp3",
-        )
+        self._play_by_source("migu", mid, title, self.migu_tab)
 
     def play_audius_mid(self, mid: str, title: str) -> None:
-        self._playback_source = "audius"
+        self._play_by_source("audius", mid, title, self.audius_tab)
+
+    @Slot(str, str, str)
+    def play_favorite(self, source: str, mid: str, title: str) -> None:
+        source = str(source or "").strip()
+        mid = str(mid or "").strip()
+        title = str(title or "").strip() or mid
+        if source not in ON_DEMAND_SOURCES:
+            self._on_error(f"不支持的收藏来源：{source}")
+            return
+        if not mid:
+            self._on_error("无法播放：缺少曲目 ID")
+            return
+        self._play_by_source(source, mid, title, self.favorites_tab)
+
+    def _play_by_source(
+        self, source: str, mid: str, title: str, list_tab: QWidget
+    ) -> None:
+        if not self._is_live:
+            self.player.stop()
+        self._list_tab = list_tab
+        self._playback_source = source
         self._current_mid = mid
         self._current_title = title
-        self.audius_tab.highlight_mid(mid)
-        safe = audius_cache_name(mid)
-        self._play_song_file(
-            title,
-            self._prepare_audius,
-            mid,
-            APP_ROOT / "cache" / "audius" / f"{safe}.mp3",
+        self._highlight_track(source, mid)
+        self._refresh_favorite_button()
+        prepare_fn, dest = self._prepare_dest(source, mid)
+        self._play_song_file(title, prepare_fn, mid, dest)
+
+    def _highlight_track(self, source: str, mid: str) -> None:
+        if self._list_tab is self.favorites_tab:
+            self.favorites_tab.highlight(source, mid)
+            return
+        if source == "kuwo":
+            self.music_tab.highlight_mid(mid)
+        elif source == "netease":
+            self.netease_tab.highlight_mid(mid)
+        elif source == "fivesing":
+            self.fivesing_tab.highlight_mid(mid)
+        elif source == "migu":
+            self.migu_tab.highlight_mid(mid)
+        elif source == "audius":
+            self.audius_tab.highlight_mid(mid)
+
+    def _prepare_dest(self, source: str, mid: str) -> tuple:
+        if source == "kuwo":
+            return self._prepare_kuwo, APP_ROOT / "cache" / "kuwo" / f"{mid}.mp3"
+        if source == "netease":
+            return (
+                self._prepare_netease,
+                APP_ROOT / "cache" / "netease" / f"{mid}.mp3",
+            )
+        if source == "fivesing":
+            safe = fivesing_cache_name(mid)
+            return (
+                self._prepare_fivesing,
+                APP_ROOT / "cache" / "fivesing" / f"{safe}.mp3",
+            )
+        if source == "migu":
+            safe = migu_cache_name(mid)
+            return self._prepare_migu, APP_ROOT / "cache" / "migu" / f"{safe}.mp3"
+        if source == "audius":
+            safe = audius_cache_name(mid)
+            return (
+                self._prepare_audius,
+                APP_ROOT / "cache" / "audius" / f"{safe}.mp3",
+            )
+        raise ValueError(f"unknown source: {source}")
+
+    def _refresh_favorite_button(self) -> None:
+        if self._is_live or self._playback_source not in ON_DEMAND_SOURCES:
+            self.favorite_btn.setEnabled(False)
+            self.favorite_btn.setChecked(False)
+            self.favorite_btn.setText("☆ 收藏")
+            return
+        mid = self._current_mid or ""
+        self.favorite_btn.setEnabled(bool(mid))
+        fav = self.favorites.is_favorite(self._playback_source or "", mid)
+        self.favorite_btn.blockSignals(True)
+        self.favorite_btn.setChecked(fav)
+        self.favorite_btn.blockSignals(False)
+        self.favorite_btn.setText("★ 已收藏" if fav else "☆ 收藏")
+
+    def _on_favorite_toggle(self, checked: bool) -> None:
+        source = self._playback_source
+        mid = self._current_mid
+        if not source or not mid or source not in ON_DEMAND_SOURCES:
+            return
+        name, artist = split_display_title(self._current_title or "")
+        item = FavoriteTrack(
+            source=source,
+            mid=mid,
+            name=name or "未知",
+            artist=artist or "未知",
+            added_at=time.time(),
         )
+        if checked:
+            if self.favorites.add(item):
+                self.status.setText("已加入收藏")
+            else:
+                self.favorite_btn.setChecked(True)
+        else:
+            if self.favorites.remove(source, mid):
+                self.status.setText("已取消收藏")
+            else:
+                self.favorite_btn.setChecked(False)
+        self.favorite_btn.setText(
+            "★ 已收藏" if self.favorite_btn.isChecked() else "☆ 收藏"
+        )
+        self.favorites_tab.reload_from_store()
 
     def _play_song_file(
         self,
@@ -354,7 +443,9 @@ class MainWindow(QMainWindow):
         self._workers.append(worker)
         worker.start()
 
-    def _song_tab(self):
+    def _list_tab_for_playback(self):
+        if self._list_tab is not None:
+            return self._list_tab
         if self._playback_source == "kuwo":
             return self.music_tab
         if self._playback_source == "netease":
@@ -433,7 +524,7 @@ class MainWindow(QMainWindow):
             "audius",
         ):
             return
-        tab = self._song_tab()
+        tab = self._list_tab_for_playback()
         if tab is None:
             return
 
@@ -453,7 +544,12 @@ class MainWindow(QMainWindow):
             self._skip_guard = 0
             return
 
-        idx = tab.index_of_mid(self._current_mid or "")
+        if tab is self.favorites_tab:
+            idx = self.favorites_tab.index_of_playing(
+                self._playback_source or "", self._current_mid or ""
+            )
+        else:
+            idx = tab.index_of_mid(self._current_mid or "")
         effective = mode
         if reason == "skip" and mode == SINGLE:
             effective = SEQUENTIAL
@@ -513,6 +609,7 @@ class MainWindow(QMainWindow):
                 self.fivesing_tab.clear_lyrics_playback()
                 self.migu_tab.clear_lyrics_playback()
                 self.audius_tab.clear_lyrics_playback()
+                self.favorites_tab.clear_lyrics_playback()
         elif state == QMediaPlayer.PlaybackState.PausedState:
             self.status.setText("已暂停")
 
@@ -564,7 +661,7 @@ class MainWindow(QMainWindow):
             "audius",
         ):
             return
-        tab = self._song_tab()
+        tab = self._list_tab_for_playback()
         if tab is not None and hasattr(tab, "update_lyrics_position"):
             tab.update_lyrics_position(ms)
 
@@ -583,16 +680,9 @@ class MainWindow(QMainWindow):
 
     def _apply_lyrics(self, lrc: str) -> None:
         text = lrc or "（暂无歌词）"
-        if self._playback_source == "kuwo":
-            self.music_tab.set_lyrics(text)
-        elif self._playback_source == "netease":
-            self.netease_tab.set_lyrics(text)
-        elif self._playback_source == "fivesing":
-            self.fivesing_tab.set_lyrics(text)
-        elif self._playback_source == "migu":
-            self.migu_tab.set_lyrics(text)
-        elif self._playback_source == "audius":
-            self.audius_tab.set_lyrics(text)
+        tab = self._list_tab_for_playback()
+        if tab is not None and hasattr(tab, "set_lyrics"):
+            tab.set_lyrics(text)
 
     def on_paste_cookie(self) -> None:
         text, ok = QInputDialog.getMultiLineText(

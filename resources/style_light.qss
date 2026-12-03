@@ -101,6 +101,29 @@ QPushButton[iconButton="true"]:pressed {
     background: #d1d5db;
 }
 
+QPushButton#favoriteBtn {
+    padding: 6px 12px;
+    min-width: 84px;
+}
+
+QPushButton#favoriteBtn:checked {
+    border-color: #f59e0b;
+    color: #b45309;
+    background: #fffbeb;
+}
+
+QPushButton#favoriteBtn:checked:hover {
+    background: #fef3c7;
+}
+
+QLabel#trackSourceTag {
+    color: #6b7280;
+    font-size: 11px;
+    padding: 0 4px;
+    border: none;
+    background: transparent;
+}
+
 QPushButton#cookieBtn {
     background: #ffffff;
     border: 1px solid #c4b5fd;

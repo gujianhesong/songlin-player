@@ -27,7 +27,7 @@ class PlayModeSelector(QWidget):
         self._btn.setObjectName("playModeBtn")
         self._btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         self._btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self._btn.setToolTip("列表播放模式（酷我 / 网易云）")
+        self._btn.setToolTip("当前列表播放模式（各音乐 Tab 与「我的收藏」）")
         self._btn.setFixedHeight(34)
         self._btn.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
