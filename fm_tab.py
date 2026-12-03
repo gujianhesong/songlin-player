@@ -1,8 +1,8 @@
-"""FM 直播 Tab（Radio Browser 热门电台）。"""
+"""FM 广播 Tab（Radio Browser 热门电台）。"""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fm_list_ui import add_fm_row
 from fm_source import FmRadioClient, FmSearchPage, FmStation
 
 PAGE_SIZE = 40
@@ -32,24 +33,35 @@ class FmTab(QWidget):
         self._urls: set[str] = set()
 
         layout = QVBoxLayout(self)
-        title = QLabel("热门电台")
-        title.setObjectName("pageTitle")
-        layout.addWidget(title)
-        note = QLabel("数据来源：Radio Browser · 中国区收听量靠前")
-        note.setObjectName("pageNote")
-        layout.addWidget(note)
-
-        self.hint = QLabel("双击电台开始直播收听")
+        self.hint = QLabel("加载中…")
         self.hint.setObjectName("hintLabel")
         layout.addWidget(self.hint)
 
         self.list_widget = QListWidget()
-        self.list_widget.itemDoubleClicked.connect(self._on_play)
+        self.list_widget.setSpacing(0)
+        self.list_widget.itemDoubleClicked.connect(self._on_play_item)
+        self.list_widget.viewport().installEventFilter(self)
         self.list_widget.verticalScrollBar().valueChanged.connect(self._on_scroll)
         layout.addWidget(self.list_widget, stretch=1)
 
     def bind_worker(self, worker_cls) -> None:
         self._Worker = worker_cls
+
+    def eventFilter(self, watched, event) -> bool:
+        if (
+            watched is self.list_widget.viewport()
+            and event.type() == QEvent.Type.MouseButtonDblClick
+        ):
+            pos = (
+                event.position().toPoint()
+                if hasattr(event, "position")
+                else event.pos()
+            )
+            item = self.list_widget.itemAt(pos)
+            if item is not None:
+                self._on_play_item(item)
+                return True
+        return super().eventFilter(watched, event)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -103,17 +115,7 @@ class FmTab(QWidget):
                 continue
             self._urls.add(s.url)
             self._stations.append(s)
-            region = f" · {s.state}" if s.state else ""
-            br = f" · {s.bitrate}k" if s.bitrate else ""
-            meta = f"{region}{br}"
-            if s.tags:
-                tags = s.tags.replace(",", " / ")[:40]
-                meta += f" · {tags}"
-            item = QListWidgetItem(f"{s.name}{meta}")
-            item.setData(Qt.UserRole, s.url)
-            item.setData(Qt.UserRole + 1, s.name)
-            item.setToolTip(s.url)
-            self.list_widget.addItem(item)
+            add_fm_row(self.list_widget, s, self._activate_station)
             added += 1
         return added
 
@@ -122,18 +124,22 @@ class FmTab(QWidget):
         self._has_more = page.has_more
         added = self._append(page.stations)
         self.hint.setText(
-            f"热门电台已加载 {len(self._stations)} 个，双击收听"
+            f"热门电台 · 已显示 {len(self._stations)} 个，双击收听（Radio Browser）"
         )
         if added == 0 and self._has_more:
             self._offset += PAGE_SIZE
             self._fetch(reset=False)
 
-    def _on_play(self) -> None:
-        item = self.list_widget.currentItem()
+    def _activate_station(self, station: FmStation) -> None:
+        if not station.url:
+            return
+        self.play_live.emit(station.url, station.name)
+
+    def _on_play_item(self, item: QListWidgetItem) -> None:
         if not item:
             return
-        url = item.data(Qt.UserRole)
-        title = item.data(Qt.UserRole + 1) or item.text()
+        url = item.data(Qt.ItemDataRole.UserRole)
+        title = item.data(Qt.ItemDataRole.UserRole + 1) or ""
         if not url:
             return
-        self.play_live.emit(url, title)
+        self.play_live.emit(str(url), str(title))

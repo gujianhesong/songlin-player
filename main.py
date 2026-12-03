@@ -144,7 +144,7 @@ class MainWindow(QMainWindow):
         self.audius_tab.bind_worker(Worker)
         self.fm_tab = FmTab(self.fm_client)
         self.fm_tab.bind_worker(Worker)
-        self.tabs.addTab(self.fm_tab, "FM直播")
+        self.tabs.addTab(self.fm_tab, "FM广播")
         self.tabs.addTab(self.migu_tab, "咪咕音乐")
         self.tabs.addTab(self.netease_tab, "网易云音乐")
         self.tabs.addTab(self.fivesing_tab, "5sing原创")
@@ -169,7 +169,7 @@ class MainWindow(QMainWindow):
         self.favorite_btn.setObjectName("favoriteBtn")
         self.favorite_btn.setCheckable(True)
         self.favorite_btn.setEnabled(False)
-        self.favorite_btn.setToolTip("收藏 / 取消收藏当前歌曲（直播不可用）")
+        self.favorite_btn.setToolTip("收藏 / 取消收藏当前歌曲（广播不可用）")
         self.favorite_btn.clicked.connect(self._on_favorite_toggle)
         title_row.addWidget(self.favorite_btn)
         bar_layout.addLayout(title_row)
@@ -258,7 +258,7 @@ class MainWindow(QMainWindow):
         self.move(frame.topLeft())
 
     def _on_tab_changed(self, index: int) -> None:
-        # FM 直播不依赖酷我 Cookie，仅在「酷我听歌」页显示
+        # FM 广播不依赖酷我 Cookie，仅在「酷我听歌」页显示
         self.cookie_btn.setVisible(self.tabs.widget(index) is self.music_tab)
         if self.tabs.widget(index) is self.favorites_tab:
             self.favorites_tab.reload_from_store()
@@ -289,7 +289,7 @@ class MainWindow(QMainWindow):
         self._list_tab = None
         self.player.stop()
         self._pending_title = title
-        self.now_playing.setText(f"直播：{title}")
+        self.now_playing.setText(f"广播：{title}")
         self._playback_source = "fm"
         self._refresh_favorite_button()
         self.status.setText("连接电台流…")
@@ -598,7 +598,7 @@ class MainWindow(QMainWindow):
     def _on_playback_state(self, state: QMediaPlayer.PlaybackState) -> None:
         self._sync_play_pause_icon()
         if state == QMediaPlayer.PlaybackState.PlayingState:
-            self.status.setText("直播中" if self._is_live else "播放中")
+            self.status.setText("广播中" if self._is_live else "播放中")
         elif state == QMediaPlayer.PlaybackState.StoppedState:
             self.status.setText("已停止")
             if not self._is_live:
@@ -618,7 +618,7 @@ class MainWindow(QMainWindow):
             self.progress_slider.setEnabled(False)
             self.progress_slider.setRange(0, 0)
             self.time_current.setText("--:--")
-            self.time_total.setText("直播")
+            self.time_total.setText("广播")
         else:
             self.progress_slider.setEnabled(False)
             self.progress_slider.setRange(0, 0)

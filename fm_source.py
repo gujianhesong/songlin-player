@@ -1,4 +1,4 @@
-"""FM 直播数据源 — Radio Browser (https://www.radio-browser.info/)"""
+"""FM 广播数据源 — Radio Browser (https://www.radio-browser.info/)"""
 
 from __future__ import annotations
 
