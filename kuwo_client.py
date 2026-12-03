@@ -18,10 +18,15 @@ USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 )
-CONFIG_PATH = Path(__file__).resolve().parent / "config.json"
 # 酷我官方热歌榜（wapi，无需登录）
 HOT_BANG_ID = 16
 RECOMMEND_LIST_LABEL = "酷我热歌榜"
+
+
+def _config_path() -> Path:
+    from app_paths import app_data_dir
+
+    return app_data_dir() / "config.json"
 
 
 @dataclass
@@ -136,10 +141,11 @@ class KuwoClient:
         self._load_config()
 
     def _load_config(self) -> None:
-        if not CONFIG_PATH.exists():
+        path = _config_path()
+        if not path.exists():
             return
         try:
-            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
             return
         extra = (data.get("extra_cookie") or "").strip()
@@ -151,7 +157,7 @@ class KuwoClient:
                     self.session.cookies.set(k.strip(), v.strip(), domain=".kuwo.cn")
 
     def save_extra_cookie(self, cookie: str) -> None:
-        CONFIG_PATH.write_text(
+        _config_path().write_text(
             json.dumps({"extra_cookie": cookie.strip()}, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )

@@ -1,2 +1,6 @@
 __pycache__/
 cache/
+config.json
+build/
+dist/
+*.spec.bak

@@ -1,4 +1,4 @@
-"""酷我桌面播放器 — 双击 run.bat 或 `python main.py` 启动。"""
+"""松林听歌 — 双击 run.bat 或 `python main.py` 启动。"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QThread, QUrl, Signal, Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication,
@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app_paths import app_data_dir, resource_dir
 from thin_slider import ThinTrackSlider
 from ui_icons import icon_button
 
@@ -34,7 +35,18 @@ from netease_client import NeteaseClient
 from netease_tab import NeteaseTab
 from track_list_ui import format_duration
 
-ROOT = Path(__file__).resolve().parent
+APP_ROOT = app_data_dir()
+
+
+def _load_app_icon() -> QIcon | None:
+    res = resource_dir()
+    for name in ("app.ico", "app_icon.png", "app_icon.svg"):
+        path = res / name
+        if path.is_file():
+            icon = QIcon(str(path))
+            if not icon.isNull():
+                return icon
+    return None
 
 
 def _fmt_ms(ms: int) -> str:
@@ -62,7 +74,7 @@ class Worker(QThread):
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("本地音乐播放器")
+        self.setWindowTitle("松林听歌")
         self.resize(900, 680)
 
         self.client = KuwoClient()
@@ -231,7 +243,7 @@ class MainWindow(QMainWindow):
             title,
             self._prepare_kuwo,
             mid,
-            ROOT / "cache" / "kuwo" / f"{mid}.mp3",
+            APP_ROOT / "cache" / "kuwo" / f"{mid}.mp3",
         )
 
     def play_netease_mid(self, mid: str, title: str) -> None:
@@ -240,7 +252,7 @@ class MainWindow(QMainWindow):
             title,
             self._prepare_netease,
             mid,
-            ROOT / "cache" / "netease" / f"{mid}.mp3",
+            APP_ROOT / "cache" / "netease" / f"{mid}.mp3",
         )
 
     def _play_song_file(
@@ -408,10 +420,15 @@ class MainWindow(QMainWindow):
 def main() -> int:
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
-    qss_path = ROOT / "resources" / "style_light.qss"
+    icon = _load_app_icon()
+    if icon is not None:
+        app.setWindowIcon(icon)
+    qss_path = resource_dir() / "style_light.qss"
     if qss_path.is_file():
         app.setStyleSheet(qss_path.read_text(encoding="utf-8"))
     win = MainWindow()
+    if icon is not None:
+        win.setWindowIcon(icon)
     win.center_on_screen()
     win.show()
     return app.exec()
