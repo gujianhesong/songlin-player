@@ -87,6 +87,28 @@ class NeteaseTab(QWidget):
     def clear_lyrics_playback(self) -> None:
         self.lyrics_panel.clear_playback()
 
+    def playlist_entries(self) -> list[tuple[str, str]]:
+        return [(t.mid, f"{t.name} — {t.artist}") for t in self.tracks]
+
+    def index_of_mid(self, mid: str) -> int:
+        for i, t in enumerate(self.tracks):
+            if t.mid == mid:
+                return i
+        return -1
+
+    def highlight_mid(self, mid: str) -> None:
+        for i in range(self.list_widget.count()):
+            item = self.list_widget.item(i)
+            if item and item.data(Qt.UserRole) == mid:
+                self.list_widget.setCurrentItem(item)
+                self.list_widget.scrollToItem(item)
+                break
+
+    def request_play(self, mid: str, title: str) -> None:
+        self.highlight_mid(mid)
+        self.set_lyrics_loading()
+        self.play_track.emit(mid, title)
+
     def bind_worker(self, worker_cls) -> None:
         self._Worker = worker_cls
 

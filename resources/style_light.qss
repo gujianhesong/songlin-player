@@ -112,6 +112,64 @@ QPushButton#cookieBtn:hover {
     background: #f5f3ff;
 }
 
+QToolButton#playModeBtn {
+    background: #ffffff;
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    padding: 6px 26px 6px 12px;
+    color: #374151;
+    font-size: 12px;
+}
+
+QToolButton#playModeBtn:hover {
+    background: #f9fafb;
+    border-color: #9ca3af;
+}
+
+QToolButton#playModeBtn:pressed,
+QToolButton#playModeBtn:open {
+    background: #ffffff;
+    border-color: #3b82f6;
+    color: #1d4ed8;
+}
+
+QToolButton#playModeBtn::menu-indicator {
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    right: 10px;
+    width: 10px;
+    height: 10px;
+}
+
+QMenu#playModeMenu {
+    background-color: #ffffff;
+    border: 1px solid #e0e3e8;
+    border-radius: 8px;
+    padding: 6px 4px;
+}
+
+QMenu#playModeMenu::item {
+    color: #374151;
+    padding: 9px 12px 9px 12px;
+    margin: 2px 4px;
+    border-radius: 6px;
+    font-size: 12px;
+}
+
+QMenu#playModeMenu::item:selected {
+    background-color: #eff6ff;
+    color: #1d4ed8;
+}
+
+QMenu#playModeMenu::item:disabled {
+    color: #9ca3af;
+}
+
+QMenu#playModeMenu::separator {
+    height: 0;
+    margin: 0;
+}
+
 QListWidget {
     background: #ffffff;
     border: 1px solid #e5e7eb;

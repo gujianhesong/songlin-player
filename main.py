@@ -24,6 +24,8 @@ from PySide6.QtWidgets import (
 )
 
 from app_paths import app_data_dir, resource_dir
+from play_mode_selector import PlayModeSelector
+from playback_modes import SEQUENTIAL, SINGLE, next_index
 from thin_slider import ThinTrackSlider
 from ui_icons import icon_button
 
@@ -85,6 +87,10 @@ class MainWindow(QMainWindow):
         self._is_live = False
         self._playback_source: str | None = None
         self._progress_dragging = False
+        self._current_mid: str | None = None
+        self._current_title: str | None = None
+        self._skip_guard = 0
+        self._max_skip_burst = 50
 
         self.player = QMediaPlayer()
         self.audio = QAudioOutput()
@@ -114,8 +120,8 @@ class MainWindow(QMainWindow):
         self.fm_tab = FmTab(self.fm_client)
         self.fm_tab.bind_worker(Worker)
         self.tabs.addTab(self.fm_tab, "FM直播")
-        self.tabs.addTab(self.music_tab, "酷我听歌")
         self.tabs.addTab(self.netease_tab, "网易云音乐")
+        self.tabs.addTab(self.music_tab, "酷我听歌")
         self.tabs.currentChanged.connect(self._on_tab_changed)
         layout.addWidget(self.tabs, stretch=2)
 
@@ -172,6 +178,7 @@ class MainWindow(QMainWindow):
         self.vol_slider.valueChanged.connect(
             lambda v: self.audio.setVolume(v / 100.0)
         )
+        self.play_mode = PlayModeSelector()
         self.cookie_btn = QPushButton("粘贴 Cookie（会员账号）")
         self.cookie_btn.setObjectName("cookieBtn")
         self.cookie_btn.clicked.connect(self.on_paste_cookie)
@@ -179,6 +186,7 @@ class MainWindow(QMainWindow):
         ctrl.addWidget(self.stop_btn)
         ctrl.addWidget(vol_icon)
         ctrl.addWidget(self.vol_slider)
+        ctrl.addWidget(self.play_mode)
         ctrl.addStretch()
         ctrl.addWidget(self.cookie_btn)
         bar_layout.addLayout(ctrl)
@@ -216,7 +224,7 @@ class MainWindow(QMainWindow):
 
     def _on_session_ready(self, _=None) -> None:
         self.status.setText(
-            "就绪 — FM直播 / 酷我听歌 / 网易云音乐"
+            "就绪 — FM直播 / 网易云音乐 / 酷我听歌"
         )
 
     def _set_status(self, msg: str) -> None:
@@ -239,6 +247,9 @@ class MainWindow(QMainWindow):
 
     def play_kuwo_mid(self, mid: str, title: str) -> None:
         self._playback_source = "kuwo"
+        self._current_mid = mid
+        self._current_title = title
+        self.music_tab.highlight_mid(mid)
         self._play_song_file(
             title,
             self._prepare_kuwo,
@@ -248,6 +259,9 @@ class MainWindow(QMainWindow):
 
     def play_netease_mid(self, mid: str, title: str) -> None:
         self._playback_source = "netease"
+        self._current_mid = mid
+        self._current_title = title
+        self.netease_tab.highlight_mid(mid)
         self._play_song_file(
             title,
             self._prepare_netease,
@@ -271,11 +285,21 @@ class MainWindow(QMainWindow):
         worker.finished.connect(
             lambda res: self._start_play(title, res[0], res[1])
         )
-        worker.failed.connect(self._on_error)
+        worker.failed.connect(self._on_song_failed)
         worker.finished.connect(worker.deleteLater)
         worker.failed.connect(worker.deleteLater)
         self._workers.append(worker)
         worker.start()
+
+    def _song_tab(self):
+        if self._playback_source == "kuwo":
+            return self.music_tab
+        if self._playback_source == "netease":
+            return self.netease_tab
+        return None
+
+    def _play_mode_key(self) -> str:
+        return self.play_mode.current_key()
 
     def _prepare_kuwo(self, mid: str, dest: Path) -> tuple[Path, str]:
         url = self.client.get_play_url(mid)
@@ -292,8 +316,55 @@ class MainWindow(QMainWindow):
     def _on_player_error(self, error: QMediaPlayer.Error, message: str) -> None:
         if error == QMediaPlayer.Error.NoError:
             return
-        self.status.setText(f"播放错误：{message or error.name}")
-        QMessageBox.warning(self, "播放失败", message or str(error))
+        if self._is_live:
+            self.status.setText(f"播放错误：{message or error.name}")
+            return
+        self._fail_and_maybe_skip(message or str(error))
+
+    def _on_song_failed(self, msg: str) -> None:
+        self._fail_and_maybe_skip(msg)
+
+    def _fail_and_maybe_skip(self, msg: str) -> None:
+        if self._playback_source in ("kuwo", "netease"):
+            self.status.setText(f"跳过无法播放：{msg[:48]}")
+            self._advance_playlist(reason="skip")
+            return
+        self._on_error(msg)
+
+    def _advance_playlist(self, *, reason: str = "next") -> None:
+        if self._is_live or self._playback_source not in ("kuwo", "netease"):
+            return
+        tab = self._song_tab()
+        if tab is None:
+            return
+
+        entries = tab.playlist_entries()
+        if not entries:
+            return
+
+        mode = self._play_mode_key()
+        if reason == "end" and mode == SINGLE:
+            if self._current_mid and self._current_title:
+                tab.request_play(self._current_mid, self._current_title)
+            return
+
+        self._skip_guard += 1
+        if self._skip_guard > max(len(entries), self._max_skip_burst):
+            self.status.setText("连续跳过过多，已停止")
+            self._skip_guard = 0
+            return
+
+        idx = tab.index_of_mid(self._current_mid or "")
+        effective = mode
+        if reason == "skip" and mode == SINGLE:
+            effective = SEQUENTIAL
+        target = next_index(idx, len(entries), effective)
+        if target is None:
+            self._skip_guard = 0
+            self.status.setText("列表播放完毕")
+            return
+        mid, title = entries[target]
+        tab.request_play(mid, title)
 
     def _on_media_status(self, status: QMediaPlayer.MediaStatus) -> None:
         if status in (
@@ -302,6 +373,13 @@ class MainWindow(QMainWindow):
         ) and self._pending_title:
             self.player.play()
             self._pending_title = None
+            self._skip_guard = 0
+        elif (
+            status == QMediaPlayer.MediaStatus.EndOfMedia
+            and not self._is_live
+            and self._playback_source in ("kuwo", "netease")
+        ):
+            self._advance_playlist(reason="end")
 
     def _on_play_pause(self) -> None:
         if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
@@ -384,7 +462,7 @@ class MainWindow(QMainWindow):
 
     def _start_play(self, title: str, path: Path, lrc: str) -> None:
         if not path.is_file():
-            self._on_error("未获取到本地音频")
+            self._fail_and_maybe_skip("未获取到本地音频")
             return
         self.player.stop()
         self._pending_title = title
