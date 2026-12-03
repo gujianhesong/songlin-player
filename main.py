@@ -1,0 +1,345 @@
+"""酷我桌面播放器 — 双击 run.bat 或 `python main.py` 启动。"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QThread, QUrl, Signal, Qt
+from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
+from PySide6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QSlider,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from fm_source import FmRadioClient
+from fm_tab import FmTab
+from kuwo_client import KuwoClient
+from music_tab import MusicTab
+from netease_client import NeteaseClient
+from netease_tab import NeteaseTab
+from track_list_ui import format_duration
+
+ROOT = Path(__file__).resolve().parent
+
+
+def _fmt_ms(ms: int) -> str:
+    return format_duration(max(ms, 0) // 1000)
+
+
+class Worker(QThread):
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, fn, *args, **kwargs):
+        super().__init__()
+        self._fn = fn
+        self._args = args
+        self._kwargs = kwargs
+
+    def run(self) -> None:
+        try:
+            result = self._fn(*self._args, **self._kwargs)
+            self.finished.emit(result)
+        except Exception as exc:  # noqa: BLE001
+            self.failed.emit(str(exc))
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("本地音乐播放器")
+        self.resize(900, 680)
+
+        self.client = KuwoClient()
+        self.netease_client = NeteaseClient()
+        self.fm_client = FmRadioClient()
+        self._workers: list[Worker] = []
+        self._pending_title: str | None = None
+        self._is_live = False
+        self._playback_source: str | None = None
+        self._progress_dragging = False
+
+        self.player = QMediaPlayer()
+        self.audio = QAudioOutput()
+        out = QMediaDevices.defaultAudioOutput()
+        if not out.isNull():
+            self.audio.setDevice(out)
+        self.player.setAudioOutput(self.audio)
+        self.audio.setMuted(False)
+        self.audio.setVolume(0.7)
+        self.player.errorOccurred.connect(self._on_player_error)
+        self.player.mediaStatusChanged.connect(self._on_media_status)
+        self.player.playbackStateChanged.connect(self._on_playback_state)
+        self.player.durationChanged.connect(self._on_duration_changed)
+        self.player.positionChanged.connect(self._on_position_changed)
+
+        central = QWidget()
+        self.setCentralWidget(central)
+        layout = QVBoxLayout(central)
+
+        self.tabs = QTabWidget()
+        self.music_tab = MusicTab(self.client)
+        self.music_tab.bind_worker(Worker)
+        self.netease_tab = NeteaseTab(self.netease_client)
+        self.netease_tab.bind_worker(Worker)
+        self.fm_tab = FmTab(self.fm_client)
+        self.fm_tab.bind_worker(Worker)
+        self.tabs.addTab(self.fm_tab, "FM直播")
+        self.tabs.addTab(self.music_tab, "酷我听歌")
+        self.tabs.addTab(self.netease_tab, "网易云音乐")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        layout.addWidget(self.tabs, stretch=2)
+
+        self.status = QLabel("正在初始化会话…")
+        layout.addWidget(self.status)
+
+        self.now_playing = QLabel("未播放")
+        layout.addWidget(self.now_playing)
+
+        progress_row = QHBoxLayout()
+        self.time_current = QLabel("00:00")
+        self.time_current.setMinimumWidth(44)
+        self.progress_slider = QSlider(Qt.Horizontal)
+        self.progress_slider.setRange(0, 0)
+        self.progress_slider.setEnabled(False)
+        self.progress_slider.sliderPressed.connect(self._on_progress_pressed)
+        self.progress_slider.sliderReleased.connect(self._on_progress_released)
+        self.time_total = QLabel("00:00")
+        self.time_total.setMinimumWidth(44)
+        self.time_total.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        progress_row.addWidget(self.time_current)
+        progress_row.addWidget(self.progress_slider, stretch=1)
+        progress_row.addWidget(self.time_total)
+        layout.addLayout(progress_row)
+
+        ctrl = QHBoxLayout()
+        self.pause_btn = QPushButton("暂停")
+        self.pause_btn.clicked.connect(self.player.pause)
+        self.stop_btn = QPushButton("停止")
+        self.stop_btn.clicked.connect(self.player.stop)
+        self.cookie_btn = QPushButton("粘贴 Cookie（会员账号）")
+        self.cookie_btn.clicked.connect(self.on_paste_cookie)
+        self.vol_slider = QSlider(Qt.Horizontal)
+        self.vol_slider.setRange(0, 100)
+        self.vol_slider.setValue(70)
+        self.vol_slider.setMinimumWidth(120)
+        self.vol_slider.valueChanged.connect(
+            lambda v: self.audio.setVolume(v / 100.0)
+        )
+        ctrl.addWidget(self.pause_btn)
+        ctrl.addWidget(self.stop_btn)
+        ctrl.addWidget(QLabel("音量"))
+        ctrl.addWidget(self.vol_slider, stretch=1)
+        ctrl.addStretch()
+        ctrl.addWidget(self.cookie_btn)
+        layout.addLayout(ctrl)
+
+        self.music_tab.play_track.connect(self.play_kuwo_mid)
+        self.netease_tab.play_track.connect(self.play_netease_mid)
+        self.netease_tab.status_message.connect(self._set_status)
+        self.fm_tab.play_live.connect(self.play_live)
+        self.fm_tab.status_message.connect(self._set_status)
+
+        self._on_tab_changed(self.tabs.currentIndex())
+        self._run_bg(self.client.refresh_session, self._on_session_ready)
+
+    def _on_tab_changed(self, index: int) -> None:
+        # FM 直播不依赖酷我 Cookie，仅在「酷我听歌」页显示
+        self.cookie_btn.setVisible(self.tabs.widget(index) is self.music_tab)
+
+    def _run_bg(self, fn, on_ok, on_fail=None) -> None:
+        worker = Worker(fn)
+        worker.finished.connect(on_ok)
+        worker.failed.connect(on_fail or self._on_error)
+        worker.finished.connect(worker.deleteLater)
+        worker.failed.connect(worker.deleteLater)
+        self._workers.append(worker)
+        worker.start()
+
+    def _on_session_ready(self, _=None) -> None:
+        self.status.setText(
+            "就绪 — FM直播 / 酷我听歌 / 网易云音乐"
+        )
+
+    def _set_status(self, msg: str) -> None:
+        self.status.setText(msg)
+
+    def _on_error(self, msg: str) -> None:
+        self.status.setText(f"错误：{msg}")
+        QMessageBox.warning(self, "提示", msg)
+
+    def play_live(self, stream_url: str, title: str) -> None:
+        self._is_live = True
+        self.player.stop()
+        self._pending_title = title
+        self.now_playing.setText(f"直播：{title}")
+        self._playback_source = "fm"
+        self.status.setText("连接电台流…")
+        self._reset_progress(live=True)
+        self.player.setSource(QUrl(stream_url))
+        self.audio.setMuted(False)
+
+    def play_kuwo_mid(self, mid: str, title: str) -> None:
+        self._playback_source = "kuwo"
+        self._play_song_file(
+            title,
+            self._prepare_kuwo,
+            mid,
+            ROOT / "cache" / "kuwo" / f"{mid}.mp3",
+        )
+
+    def play_netease_mid(self, mid: str, title: str) -> None:
+        self._playback_source = "netease"
+        self._play_song_file(
+            title,
+            self._prepare_netease,
+            mid,
+            ROOT / "cache" / "netease" / f"{mid}.mp3",
+        )
+
+    def _play_song_file(
+        self,
+        title: str,
+        prepare_fn,
+        mid: str,
+        dest: Path,
+    ) -> None:
+        self._is_live = False
+        self._reset_progress(live=False)
+        self.now_playing.setText(f"加载：{title}")
+        self.status.setText("获取播放地址并缓冲…")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        worker = Worker(prepare_fn, mid, dest)
+        worker.finished.connect(
+            lambda res: self._start_play(title, res[0], res[1])
+        )
+        worker.failed.connect(self._on_error)
+        worker.finished.connect(worker.deleteLater)
+        worker.failed.connect(worker.deleteLater)
+        self._workers.append(worker)
+        worker.start()
+
+    def _prepare_kuwo(self, mid: str, dest: Path) -> tuple[Path, str]:
+        url = self.client.get_play_url(mid)
+        lrc = self.client.get_lyric_lrc(mid)
+        path = self.client.download_media(url, dest)
+        return path, lrc
+
+    def _prepare_netease(self, mid: str, dest: Path) -> tuple[Path, str]:
+        url = self.netease_client.get_play_url(mid)
+        lrc = self.netease_client.get_lyric_lrc(mid)
+        path = self.netease_client.download_media(url, dest)
+        return path, lrc
+
+    def _on_player_error(self, error: QMediaPlayer.Error, message: str) -> None:
+        if error == QMediaPlayer.Error.NoError:
+            return
+        self.status.setText(f"播放错误：{message or error.name}")
+        QMessageBox.warning(self, "播放失败", message or str(error))
+
+    def _on_media_status(self, status: QMediaPlayer.MediaStatus) -> None:
+        if status in (
+            QMediaPlayer.MediaStatus.LoadedMedia,
+            QMediaPlayer.MediaStatus.BufferedMedia,
+        ) and self._pending_title:
+            self.player.play()
+            self._pending_title = None
+
+    def _on_playback_state(self, state: QMediaPlayer.PlaybackState) -> None:
+        if state == QMediaPlayer.PlaybackState.PlayingState:
+            self.status.setText("直播中" if self._is_live else "播放中")
+        elif state == QMediaPlayer.PlaybackState.StoppedState:
+            self.status.setText("已停止")
+            if not self._is_live:
+                self.progress_slider.setValue(0)
+                self.time_current.setText("00:00")
+
+    def _reset_progress(self, *, live: bool) -> None:
+        if live:
+            self.progress_slider.setEnabled(False)
+            self.progress_slider.setRange(0, 0)
+            self.time_current.setText("--:--")
+            self.time_total.setText("直播")
+        else:
+            self.progress_slider.setEnabled(False)
+            self.progress_slider.setRange(0, 0)
+            self.time_current.setText("00:00")
+            self.time_total.setText("00:00")
+
+    def _on_duration_changed(self, duration: int) -> None:
+        if self._is_live or duration <= 0:
+            return
+        self.progress_slider.setEnabled(True)
+        self.progress_slider.setRange(0, duration)
+        self.time_total.setText(_fmt_ms(duration))
+
+    def _on_position_changed(self, position: int) -> None:
+        if self._is_live or self._progress_dragging:
+            return
+        self.progress_slider.setValue(position)
+        self.time_current.setText(_fmt_ms(position))
+
+    def _on_progress_pressed(self) -> None:
+        if not self._is_live:
+            self._progress_dragging = True
+
+    def _on_progress_released(self) -> None:
+        if self._is_live:
+            return
+        self._progress_dragging = False
+        self.player.setPosition(self.progress_slider.value())
+        self.time_current.setText(_fmt_ms(self.progress_slider.value()))
+
+    def _start_play(self, title: str, path: Path, lrc: str) -> None:
+        if not path.is_file():
+            self._on_error("未获取到本地音频")
+            return
+        self.player.stop()
+        self._pending_title = title
+        self.now_playing.setText(f"播放：{title}")
+        self.status.setText("加载音频…")
+        self._apply_lyrics(lrc)
+        self.player.setSource(QUrl.fromLocalFile(str(path.resolve())))
+        self.audio.setMuted(False)
+
+    def _apply_lyrics(self, lrc: str) -> None:
+        text = lrc or "（暂无歌词）"
+        if self._playback_source == "kuwo":
+            self.music_tab.set_lyrics(text)
+        elif self._playback_source == "netease":
+            self.netease_tab.set_lyrics(text)
+
+    def on_paste_cookie(self) -> None:
+        text, ok = QInputDialog.getMultiLineText(
+            self,
+            "浏览器 Cookie",
+            "在 kuwo.cn 登录后，从开发者工具复制 Cookie 整段粘贴到此处（仅保存在本机 config.json）：",
+        )
+        if not ok or not text.strip():
+            return
+        try:
+            self.client.save_extra_cookie(text)
+            self.status.setText("Cookie 已保存，会话已刷新")
+        except Exception as exc:  # noqa: BLE001
+            self._on_error(str(exc))
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    win = MainWindow()
+    win.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
