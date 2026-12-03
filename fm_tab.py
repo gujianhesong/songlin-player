@@ -4,11 +4,9 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -35,28 +33,20 @@ class FmTab(QWidget):
 
         layout = QVBoxLayout(self)
         title = QLabel("热门电台")
-        title.setStyleSheet("font-weight: bold; font-size: 14px;")
+        title.setObjectName("pageTitle")
         layout.addWidget(title)
         note = QLabel("数据来源：Radio Browser · 中国区收听量靠前")
-        note.setStyleSheet("color: gray;")
+        note.setObjectName("pageNote")
         layout.addWidget(note)
 
         self.hint = QLabel("双击电台开始直播收听")
+        self.hint.setObjectName("hintLabel")
         layout.addWidget(self.hint)
 
         self.list_widget = QListWidget()
         self.list_widget.itemDoubleClicked.connect(self._on_play)
         self.list_widget.verticalScrollBar().valueChanged.connect(self._on_scroll)
         layout.addWidget(self.list_widget, stretch=1)
-
-        load_row = QHBoxLayout()
-        self.load_more_btn = QPushButton("加载更多")
-        self.load_more_btn.setEnabled(False)
-        self.load_more_btn.clicked.connect(self._load_more)
-        load_row.addStretch()
-        load_row.addWidget(self.load_more_btn)
-        load_row.addStretch()
-        layout.addLayout(load_row)
 
     def bind_worker(self, worker_cls) -> None:
         self._Worker = worker_cls
@@ -77,7 +67,6 @@ class FmTab(QWidget):
 
     def _on_fail(self, msg: str) -> None:
         self._busy = False
-        self.load_more_btn.setEnabled(self._has_more)
         self.hint.setText(f"错误：{msg}")
         self.status_message.emit(msg)
 
@@ -90,7 +79,6 @@ class FmTab(QWidget):
             self._stations.clear()
             self.list_widget.clear()
         self._busy = True
-        self.load_more_btn.setEnabled(False)
         self.hint.setText("加载热门电台…")
         offset = self._offset
         self._start_worker(
@@ -136,8 +124,6 @@ class FmTab(QWidget):
         self.hint.setText(
             f"热门电台已加载 {len(self._stations)} 个，双击收听"
         )
-        self.load_more_btn.setEnabled(self._has_more)
-        self.load_more_btn.setText("加载更多" if self._has_more else "没有更多了")
         if added == 0 and self._has_more:
             self._offset += PAGE_SIZE
             self._fetch(reset=False)

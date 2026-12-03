@@ -47,7 +47,7 @@ class TrackRowWidget(QWidget):
         duration = QLabel(format_duration(track.duration_sec))
         duration.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         duration.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        duration.setStyleSheet("color: #666;")
+        duration.setObjectName("trackDuration")
         duration.setMinimumWidth(52)
         layout.addWidget(title, stretch=1)
         layout.addWidget(duration)

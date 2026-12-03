@@ -64,26 +64,21 @@ class MusicTab(QWidget):
         body = QHBoxLayout()
         left = QVBoxLayout()
         self.hint = QLabel("加载推荐中…")
+        self.hint.setObjectName("hintLabel")
         left.addWidget(self.hint)
 
         self.list_widget = QListWidget()
         self.list_widget.itemDoubleClicked.connect(self._on_play_item)
         self.list_widget.verticalScrollBar().valueChanged.connect(self._on_scroll)
         left.addWidget(self.list_widget, stretch=1)
-
-        load_row = QHBoxLayout()
-        self.load_more_btn = QPushButton("加载更多")
-        self.load_more_btn.setEnabled(False)
-        self.load_more_btn.clicked.connect(self.on_load_more)
-        load_row.addStretch()
-        load_row.addWidget(self.load_more_btn)
-        load_row.addStretch()
-        left.addLayout(load_row)
         body.addLayout(left, 3)
 
         right = QVBoxLayout()
-        right.addWidget(QLabel("歌词"))
+        section = QLabel("歌词")
+        section.setObjectName("sectionTitle")
+        right.addWidget(section)
         self.lyrics_edit = QTextEdit()
+        self.lyrics_edit.setObjectName("lyricsPanel")
         self.lyrics_edit.setReadOnly(True)
         self.lyrics_edit.setPlaceholderText("双击歌曲后歌词显示在这里")
         right.addWidget(self.lyrics_edit, stretch=1)
@@ -114,7 +109,6 @@ class MusicTab(QWidget):
     def _on_fail(self, msg: str) -> None:
         self._search_busy = False
         self.search_btn.setEnabled(True)
-        self.load_more_btn.setEnabled(self._has_more)
         self.hint.setText(f"错误：{msg}")
 
     def on_search(self) -> None:
@@ -158,7 +152,6 @@ class MusicTab(QWidget):
             f"加载「{RECOMMEND_LIST_LABEL}」…" if reset else "加载更多推荐…"
         )
         self.search_btn.setEnabled(False)
-        self.load_more_btn.setEnabled(False)
         self._start_worker(
             lambda: self.client.fetch_recommend(page, PAGE_SIZE),
             lambda result: self._on_page(result, reset, recommend=True),
@@ -168,7 +161,6 @@ class MusicTab(QWidget):
         self._search_busy = True
         self.hint.setText("搜索中…" if reset else "加载更多…")
         self.search_btn.setEnabled(False)
-        self.load_more_btn.setEnabled(False)
         self._start_worker(
             lambda: self.client.search(self._search_keyword, page, PAGE_SIZE),
             lambda result: self._on_page(result, reset, recommend=False),
@@ -194,7 +186,6 @@ class MusicTab(QWidget):
 
         if reset and not page.tracks:
             self.hint.setText("无结果" if not recommend else "推荐列表为空")
-            self.load_more_btn.setEnabled(False)
             return
 
         added = self._append_tracks(page.tracks)
@@ -210,8 +201,6 @@ class MusicTab(QWidget):
             self.hint.setText(
                 f"已显示 {len(self.tracks)} / 约 {total_label} 首，双击播放"
             )
-        self.load_more_btn.setEnabled(self._has_more)
-        self.load_more_btn.setText("加载更多" if self._has_more else "没有更多了")
         if added == 0 and self._has_more:
             self.on_load_more()
 

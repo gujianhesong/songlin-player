@@ -6,20 +6,25 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QThread, QUrl, Signal, Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication,
+    QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
     QPushButton,
-    QSlider,
+    QStyle,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
+
+from thin_slider import ThinTrackSlider
+from ui_icons import icon_button
 
 from fm_source import FmRadioClient
 from fm_tab import FmTab
@@ -86,6 +91,8 @@ class MainWindow(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
 
         self.tabs = QTabWidget()
         self.music_tab = MusicTab(self.client)
@@ -100,16 +107,24 @@ class MainWindow(QMainWindow):
         self.tabs.currentChanged.connect(self._on_tab_changed)
         layout.addWidget(self.tabs, stretch=2)
 
-        self.status = QLabel("正在初始化会话…")
-        layout.addWidget(self.status)
+        player_bar = QFrame()
+        player_bar.setObjectName("playerBar")
+        bar_layout = QVBoxLayout(player_bar)
+        bar_layout.setContentsMargins(14, 12, 14, 12)
+        bar_layout.setSpacing(8)
 
         self.now_playing = QLabel("未播放")
-        layout.addWidget(self.now_playing)
+        self.now_playing.setObjectName("nowPlaying")
+        bar_layout.addWidget(self.now_playing)
+
+        self.status = QLabel("正在初始化会话…")
+        self.status.setObjectName("statusLabel")
+        bar_layout.addWidget(self.status)
 
         progress_row = QHBoxLayout()
         self.time_current = QLabel("00:00")
         self.time_current.setMinimumWidth(44)
-        self.progress_slider = QSlider(Qt.Horizontal)
+        self.progress_slider = ThinTrackSlider(Qt.Horizontal)
         self.progress_slider.setRange(0, 0)
         self.progress_slider.setEnabled(False)
         self.progress_slider.sliderPressed.connect(self._on_progress_pressed)
@@ -120,29 +135,42 @@ class MainWindow(QMainWindow):
         progress_row.addWidget(self.time_current)
         progress_row.addWidget(self.progress_slider, stretch=1)
         progress_row.addWidget(self.time_total)
-        layout.addLayout(progress_row)
+        bar_layout.addLayout(progress_row)
 
         ctrl = QHBoxLayout()
-        self.pause_btn = QPushButton("暂停")
-        self.pause_btn.clicked.connect(self.player.pause)
-        self.stop_btn = QPushButton("停止")
+        ctrl.setSpacing(6)
+        self.play_pause_btn = icon_button(
+            QStyle.StandardPixmap.SP_MediaPlay, "播放"
+        )
+        self.play_pause_btn.clicked.connect(self._on_play_pause)
+        self.stop_btn = icon_button(QStyle.StandardPixmap.SP_MediaStop, "停止")
         self.stop_btn.clicked.connect(self.player.stop)
-        self.cookie_btn = QPushButton("粘贴 Cookie（会员账号）")
-        self.cookie_btn.clicked.connect(self.on_paste_cookie)
-        self.vol_slider = QSlider(Qt.Horizontal)
+        vol_icon = QLabel()
+        vol_icon.setPixmap(
+            self.style()
+            .standardIcon(QStyle.StandardPixmap.SP_MediaVolume)
+            .pixmap(20, 20)
+        )
+        vol_icon.setFixedSize(24, 24)
+        vol_icon.setAlignment(Qt.AlignCenter)
+        self.vol_slider = ThinTrackSlider(Qt.Horizontal)
         self.vol_slider.setRange(0, 100)
         self.vol_slider.setValue(70)
-        self.vol_slider.setMinimumWidth(120)
+        self.vol_slider.setFixedWidth(140)
         self.vol_slider.valueChanged.connect(
             lambda v: self.audio.setVolume(v / 100.0)
         )
-        ctrl.addWidget(self.pause_btn)
+        self.cookie_btn = QPushButton("粘贴 Cookie（会员账号）")
+        self.cookie_btn.setObjectName("cookieBtn")
+        self.cookie_btn.clicked.connect(self.on_paste_cookie)
+        ctrl.addWidget(self.play_pause_btn)
         ctrl.addWidget(self.stop_btn)
-        ctrl.addWidget(QLabel("音量"))
-        ctrl.addWidget(self.vol_slider, stretch=1)
+        ctrl.addWidget(vol_icon)
+        ctrl.addWidget(self.vol_slider)
         ctrl.addStretch()
         ctrl.addWidget(self.cookie_btn)
-        layout.addLayout(ctrl)
+        bar_layout.addLayout(ctrl)
+        layout.addWidget(player_bar)
 
         self.music_tab.play_track.connect(self.play_kuwo_mid)
         self.netease_tab.play_track.connect(self.play_netease_mid)
@@ -152,6 +180,14 @@ class MainWindow(QMainWindow):
 
         self._on_tab_changed(self.tabs.currentIndex())
         self._run_bg(self.client.refresh_session, self._on_session_ready)
+
+    def center_on_screen(self) -> None:
+        screen = QGuiApplication.primaryScreen()
+        if screen is None:
+            return
+        frame = self.frameGeometry()
+        frame.moveCenter(screen.availableGeometry().center())
+        self.move(frame.topLeft())
 
     def _on_tab_changed(self, index: int) -> None:
         # FM 直播不依赖酷我 Cookie，仅在「酷我听歌」页显示
@@ -255,7 +291,26 @@ class MainWindow(QMainWindow):
             self.player.play()
             self._pending_title = None
 
+    def _on_play_pause(self) -> None:
+        if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            self.player.pause()
+        else:
+            self.player.play()
+
+    def _sync_play_pause_icon(self) -> None:
+        playing = (
+            self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+        )
+        icon = (
+            QStyle.StandardPixmap.SP_MediaPause
+            if playing
+            else QStyle.StandardPixmap.SP_MediaPlay
+        )
+        self.play_pause_btn.setIcon(self.style().standardIcon(icon))
+        self.play_pause_btn.setToolTip("暂停" if playing else "播放")
+
     def _on_playback_state(self, state: QMediaPlayer.PlaybackState) -> None:
+        self._sync_play_pause_icon()
         if state == QMediaPlayer.PlaybackState.PlayingState:
             self.status.setText("直播中" if self._is_live else "播放中")
         elif state == QMediaPlayer.PlaybackState.StoppedState:
@@ -263,6 +318,8 @@ class MainWindow(QMainWindow):
             if not self._is_live:
                 self.progress_slider.setValue(0)
                 self.time_current.setText("00:00")
+        elif state == QMediaPlayer.PlaybackState.PausedState:
+            self.status.setText("已暂停")
 
     def _reset_progress(self, *, live: bool) -> None:
         if live:
@@ -336,7 +393,12 @@ class MainWindow(QMainWindow):
 
 def main() -> int:
     app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    qss_path = ROOT / "resources" / "style_light.qss"
+    if qss_path.is_file():
+        app.setStyleSheet(qss_path.read_text(encoding="utf-8"))
     win = MainWindow()
+    win.center_on_screen()
     win.show()
     return app.exec()
 
